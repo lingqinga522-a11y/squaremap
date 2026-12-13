@@ -99,6 +99,7 @@ public final class RegionImageSaveQueue {
             image = this.tiles.read(tile);
             update.accept(image);
             this.tiles.write(tile, image);
+            GitHubTilePublisher.accept(this.tiles.path(tile));
         } catch (final Throwable ex) {
             Logging.error(Messages.LOG_COULD_NOT_SAVE_IMAGE, ex, "path", this.tiles.path(tile));
             this.finished();
