@@ -20,6 +20,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 import xyz.jpenilla.squaremap.common.Logging;
+import xyz.jpenilla.squaremap.common.config.Config;
 
 /**
  * 把渲染好的瓦片批量提交到 GitHub。
@@ -91,7 +92,7 @@ public final class GitHubTilePublisher {
             return;
         }
         publisher.tilesRoot = tilesDirectory;
-        if ("false".equalsIgnoreCase(envOr("SQUAREMAP_GITHUB_INITIAL_SYNC", "true"))) {
+        if (!Config.GITHUB_PUBLISHER_INITIAL_SYNC) {
             return;
         }
         try (var stream = Files.walk(tilesDirectory)) {
@@ -122,18 +123,22 @@ public final class GitHubTilePublisher {
     }
 
     private static GitHubTilePublisher create() {
-        final String token = System.getenv("SQUAREMAP_GITHUB_TOKEN");
-        final String repo = System.getenv("SQUAREMAP_GITHUB_REPO");
+        if (!Config.GITHUB_PUBLISHER_ENABLED) {
+            return null;
+        }
+        final String token = Config.GITHUB_PUBLISHER_TOKEN;
+        final String repo = Config.GITHUB_PUBLISHER_REPO;
         if (token == null || token.isBlank() || repo == null || repo.isBlank()) {
+            Logging.logger().warn("github-publisher 已启用，但 token/repo 未配置");
             return null;
         }
         return new GitHubTilePublisher(
             token,
             repo,
-            envOr("SQUAREMAP_GITHUB_BRANCH", "master"),
-            envOr("SQUAREMAP_GITHUB_PATH", "map"),
-            Integer.parseInt(envOr("SQUAREMAP_GITHUB_BATCH", "50")),
-            !"false".equalsIgnoreCase(envOr("SQUAREMAP_GITHUB_DELETE", "true"))
+            Config.GITHUB_PUBLISHER_BRANCH,
+            Config.GITHUB_PUBLISHER_PATH,
+            Config.GITHUB_PUBLISHER_BATCH,
+            Config.GITHUB_PUBLISHER_DELETE
         );
     }
 
