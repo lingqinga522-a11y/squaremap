@@ -12,6 +12,7 @@ neoForge {
 }
 
 dependencies {
+  implementation("com.google.code.gson:gson:2.11.0")
   api(projects.squaremapApi)
   api("com.google.inject:guice:${libs.versions.guice.get()}:classes") {
     exclude("com.google.guava") // provided by minecraft
