@@ -16,6 +16,8 @@ import org.incendo.cloud.key.CloudKey;
 import xyz.jpenilla.squaremap.common.command.commands.CancelRenderCommand;
 import xyz.jpenilla.squaremap.common.command.commands.ConfirmCommand;
 import xyz.jpenilla.squaremap.common.command.commands.FullRenderCommand;
+import xyz.jpenilla.squaremap.common.command.commands.GitHubStatusCommand;
+import xyz.jpenilla.squaremap.common.command.commands.GitHubSyncCommand;
 import xyz.jpenilla.squaremap.common.command.commands.HelpCommand;
 import xyz.jpenilla.squaremap.common.command.commands.HideShowCommands;
 import xyz.jpenilla.squaremap.common.command.commands.LinkCommand;
@@ -77,7 +79,9 @@ public final class Commands {
             ProgressLoggingCommand.class,
             RadiusRenderCommand.class,
             HideShowCommands.class,
-            LinkCommand.class
+            LinkCommand.class,
+            GitHubStatusCommand.class,
+            GitHubSyncCommand.class
         );
 
         for (final Class<? extends SquaremapCommand> command : commands) {
