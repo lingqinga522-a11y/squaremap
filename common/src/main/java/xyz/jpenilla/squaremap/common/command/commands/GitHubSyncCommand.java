@@ -7,6 +7,7 @@ import org.incendo.cloud.context.CommandContext;
 import xyz.jpenilla.squaremap.common.command.Commander;
 import xyz.jpenilla.squaremap.common.command.Commands;
 import xyz.jpenilla.squaremap.common.command.SquaremapCommand;
+import net.kyori.adventure.text.Component;
 import xyz.jpenilla.squaremap.common.render.output.GitHubTilePublisher;
 
 import static org.incendo.cloud.minecraft.extras.RichDescription.richDescription;
