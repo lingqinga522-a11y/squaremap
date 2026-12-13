@@ -83,6 +83,28 @@ public final class GitHubTilePublisher {
         }
     }
 
+    /** 启动时把已有瓦片全部入队（一次全量同步），由环境变量 SQUAREMAP_GITHUB_INITIAL_SYNC 控制。 */
+    public static void initialize(final Path tilesDirectory) {
+        final GitHubTilePublisher publisher = instance();
+        if (publisher == null || "false".equalsIgnoreCase(envOr("SQUAREMAP_GITHUB_INITIAL_SYNC", "true"))) {
+            return;
+        }
+        try (var stream = Files.walk(tilesDirectory)) {
+            stream.filter(Files::isRegularFile)
+                .filter(f -> f.getFileName().toString().endsWith(".png"))
+                .forEach(publisher.queue::offer);
+        } catch (final IOException ex) {
+            Logging.logger().warn("初始瓦片扫描失败", ex);
+            return;
+        }
+        publisher.executor.execute(() -> {
+            while (!publisher.queue.isEmpty()) {
+                publisher.drain();
+            }
+        });
+        Logging.logger().info("已安排初始瓦片全量同步");
+    }
+
     private static GitHubTilePublisher instance() {
         if (instance == null) {
             synchronized (GitHubTilePublisher.class) {
@@ -105,7 +127,7 @@ public final class GitHubTilePublisher {
             repo,
             envOr("SQUAREMAP_GITHUB_BRANCH", "master"),
             envOr("SQUAREMAP_GITHUB_PATH", "map"),
-            Integer.parseInt(envOr("SQUAREMAP_GITHUB_BATCH", "1000")),
+            Integer.parseInt(envOr("SQUAREMAP_GITHUB_BATCH", "50")),
             !"false".equalsIgnoreCase(envOr("SQUAREMAP_GITHUB_DELETE", "true"))
         );
     }
