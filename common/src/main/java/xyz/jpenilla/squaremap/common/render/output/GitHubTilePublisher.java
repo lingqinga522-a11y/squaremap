@@ -49,6 +49,9 @@ public final class GitHubTilePublisher {
 
     private final BlockingQueue<Path> queue = new LinkedBlockingQueue<>(20_000);
     private final AtomicInteger pending = new AtomicInteger();
+    private final java.util.concurrent.atomic.AtomicLong uploaded = new java.util.concurrent.atomic.AtomicLong();
+    private final java.util.concurrent.atomic.AtomicInteger failures = new java.util.concurrent.atomic.AtomicInteger();
+    private volatile long lastCommitAt = 0L;
     private final ExecutorService executor = Executors.newSingleThreadExecutor(r -> {
         final Thread t = new Thread(r, "squaremap-github-publisher");
         t.setDaemon(true);
@@ -111,6 +114,51 @@ public final class GitHubTilePublisher {
         Logging.logger().info("已安排初始瓦片全量同步");
     }
 
+    /** /squaremap githubstatus 的输出。 */
+    public static String describeStatus() {
+        final GitHubTilePublisher p = instance();
+        if (p == null) {
+            return "GitHub 发布器未启用（config.yml settings.github-publisher.enabled）";
+        }
+        final String last = p.lastCommitAt == 0L ? "从未"
+            : java.time.Instant.ofEpochMilli(p.lastCommitAt).toString();
+        return "GitHub 发布器\n" +
+            "已上传: " + p.uploaded.get() + " 张\n" +
+            "待上传: " + p.queue.size() + " 张\n" +
+            "失败次数: " + p.failures.get() + "\n" +
+            "上次提交: " + last + "\n" +
+            "批量: " + p.batch + " 张/次";
+    }
+
+    /** /squaremap githubsync：重新扫描本地瓦片并上传。 */
+    public static String manualSync() {
+        final GitHubTilePublisher p = instance();
+        if (p == null) {
+            return "GitHub 发布器未启用";
+        }
+        final Path root = p.tilesRoot;
+        if (root == null || !Files.isDirectory(root)) {
+            return "瓦片目录不可用";
+        }
+        int count = 0;
+        try (var stream = Files.walk(root)) {
+            for (final Path f : (Iterable<Path>) stream::iterator) {
+                if (Files.isRegularFile(f) && f.getFileName().toString().endsWith(".png")) {
+                    p.queue.offer(f);
+                    count++;
+                }
+            }
+        } catch (final IOException ex) {
+            return "扫描失败: " + ex.getMessage();
+        }
+        p.executor.execute(() -> {
+            while (!p.queue.isEmpty()) {
+                p.drain();
+            }
+        });
+        return "已排入 " + count + " 张瓦片，开始上传";
+    }
+
     private static GitHubTilePublisher instance() {
         if (instance == null) {
             synchronized (GitHubTilePublisher.class) {
@@ -156,6 +204,7 @@ public final class GitHubTilePublisher {
         try {
             this.upload(files);
         } catch (final Throwable ex) {
+            this.failures.incrementAndGet();
             Logging.logger().warn("GitHub 瓦片提交失败，保留本地文件重试", ex);
             // 放回队列，下一批再试
             for (final Path p : files) {
@@ -203,6 +252,8 @@ public final class GitHubTilePublisher {
         patch.addProperty("sha", newCommit);
         this.patch("/repos/" + this.repo + "/git/refs/heads/" + this.branch, patch);
 
+        this.uploaded.addAndGet(files.size());
+        this.lastCommitAt = System.currentTimeMillis();
         Logging.logger().info("GitHub 瓦片提交完成：{} 张", files.size());
         if (this.deleteAfterUpload) {
             for (final Path file : files) {
