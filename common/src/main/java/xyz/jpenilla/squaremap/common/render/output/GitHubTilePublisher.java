@@ -44,6 +44,7 @@ public final class GitHubTilePublisher {
     private final String basePath;
     private final int batch;
     private final boolean deleteAfterUpload;
+    private Path tilesRoot;
 
     private final BlockingQueue<Path> queue = new LinkedBlockingQueue<>(20_000);
     private final AtomicInteger pending = new AtomicInteger();
@@ -86,7 +87,11 @@ public final class GitHubTilePublisher {
     /** 启动时把已有瓦片全部入队（一次全量同步），由环境变量 SQUAREMAP_GITHUB_INITIAL_SYNC 控制。 */
     public static void initialize(final Path tilesDirectory) {
         final GitHubTilePublisher publisher = instance();
-        if (publisher == null || "false".equalsIgnoreCase(envOr("SQUAREMAP_GITHUB_INITIAL_SYNC", "true"))) {
+        if (publisher == null) {
+            return;
+        }
+        publisher.tilesRoot = tilesDirectory;
+        if ("false".equalsIgnoreCase(envOr("SQUAREMAP_GITHUB_INITIAL_SYNC", "true"))) {
             return;
         }
         try (var stream = Files.walk(tilesDirectory)) {
@@ -209,8 +214,13 @@ public final class GitHubTilePublisher {
     }
 
     private String remotePath(final Path file) {
-        final String name = file.getFileName().toString();
-        return this.basePath.isBlank() ? name : this.basePath + "/" + name;
+        final String rel;
+        if (this.tilesRoot != null) {
+            rel = this.tilesRoot.relativize(file).toString().replace('\\', '/');
+        } else {
+            rel = file.getFileName().toString();
+        }
+        return this.basePath.isBlank() ? rel : this.basePath + "/" + rel;
     }
 
     private JsonObject get(final String path) throws IOException, InterruptedException {
