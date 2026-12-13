@@ -1,0 +1,226 @@
+package xyz.jpenilla.squaremap.common.render.output;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.List;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.atomic.AtomicInteger;
+import xyz.jpenilla.squaremap.common.Logging;
+
+/**
+ * 把渲染好的瓦片批量提交到 GitHub。
+ *
+ * <p>设计要点：
+ * <ul>
+ *   <li>队列里只存文件路径，不持有图像，避免占用服务器内存；</li>
+ *   <li>队列有上限，满了丢弃最旧的路径并打日志，绝不阻塞渲染线程；</li>
+ *   <li>每 {@code batch} 张触发一次提交，用 Git Data API 一次 commit 推完；</li>
+ *   <li>上传成功后可删除本地瓦片，节省磁盘。</li>
+ * </ul>
+ *
+ * 配置全部来自环境变量：
+ * SQUAREMAP_GITHUB_TOKEN / REPO / BRANCH / PATH / BATCH / DELETE
+ */
+public final class GitHubTilePublisher {
+    private static volatile GitHubTilePublisher instance;
+
+    private final String token;
+    private final String repo;
+    private final String branch;
+    private final String basePath;
+    private final int batch;
+    private final boolean deleteAfterUpload;
+
+    private final BlockingQueue<Path> queue = new LinkedBlockingQueue<>(20_000);
+    private final AtomicInteger pending = new AtomicInteger();
+    private final ExecutorService executor = Executors.newSingleThreadExecutor(r -> {
+        final Thread t = new Thread(r, "squaremap-github-publisher");
+        t.setDaemon(true);
+        return t;
+    });
+    private final HttpClient http = HttpClient.newBuilder()
+        .connectTimeout(Duration.ofSeconds(15))
+        .build();
+
+    private GitHubTilePublisher(final String token, final String repo, final String branch,
+                                final String basePath, final int batch, final boolean deleteAfterUpload) {
+        this.token = token;
+        this.repo = repo;
+        this.branch = branch;
+        this.basePath = basePath;
+        this.batch = Math.max(1, batch);
+        this.deleteAfterUpload = deleteAfterUpload;
+    }
+
+    /** 由 RegionImageSaveQueue 在瓦片写盘后调用。 */
+    public static void accept(final Path file) {
+        final GitHubTilePublisher publisher = instance();
+        if (publisher == null) {
+            return;
+        }
+        if (!publisher.queue.offer(file)) {
+            publisher.queue.poll(); // 丢最旧的，保证不阻塞
+            publisher.queue.offer(file);
+            Logging.logger().warn("GitHub 瓦片队列已满，丢弃最旧的待上传文件");
+        }
+        if (publisher.pending.incrementAndGet() >= publisher.batch) {
+            publisher.pending.set(0);
+            publisher.executor.execute(publisher::drain);
+        }
+    }
+
+    private static GitHubTilePublisher instance() {
+        if (instance == null) {
+            synchronized (GitHubTilePublisher.class) {
+                if (instance == null) {
+                    instance = create();
+                }
+            }
+        }
+        return instance;
+    }
+
+    private static GitHubTilePublisher create() {
+        final String token = System.getenv("SQUAREMAP_GITHUB_TOKEN");
+        final String repo = System.getenv("SQUAREMAP_GITHUB_REPO");
+        if (token == null || token.isBlank() || repo == null || repo.isBlank()) {
+            return null;
+        }
+        return new GitHubTilePublisher(
+            token,
+            repo,
+            envOr("SQUAREMAP_GITHUB_BRANCH", "master"),
+            envOr("SQUAREMAP_GITHUB_PATH", "map"),
+            Integer.parseInt(envOr("SQUAREMAP_GITHUB_BATCH", "1000")),
+            !"false".equalsIgnoreCase(envOr("SQUAREMAP_GITHUB_DELETE", "true"))
+        );
+    }
+
+    private static String envOr(final String key, final String def) {
+        final String v = System.getenv(key);
+        return v == null || v.isBlank() ? def : v;
+    }
+
+    private void drain() {
+        final List<Path> files = new ArrayList<>(this.batch);
+        this.queue.drainTo(files, this.batch);
+        if (files.isEmpty()) {
+            return;
+        }
+        try {
+            this.upload(files);
+        } catch (final Throwable ex) {
+            Logging.logger().warn("GitHub 瓦片提交失败，保留本地文件重试", ex);
+            // 放回队列，下一批再试
+            for (final Path p : files) {
+                if (Files.exists(p)) {
+                    this.queue.offer(p);
+                }
+            }
+        }
+    }
+
+    private void upload(final List<Path> files) throws IOException, InterruptedException {
+        final JsonObject ref = this.get("/repos/" + this.repo + "/git/ref/heads/" + this.branch);
+        final String commitSha = ref.getAsJsonObject("object").get("sha").getAsString();
+
+        final JsonObject commit = this.get("/repos/" + this.repo + "/git/commits/" + commitSha);
+        final String baseTree = commit.getAsJsonObject("tree").get("sha").getAsString();
+
+        final JsonArray tree = new JsonArray();
+        for (final Path file : files) {
+            final String blobSha = this.createBlob(file);
+            final JsonObject entry = new JsonObject();
+            entry.addProperty("path", this.remotePath(file));
+            entry.addProperty("mode", "100644");
+            entry.addProperty("type", "blob");
+            entry.addProperty("sha", blobSha);
+            tree.add(entry);
+        }
+
+        final JsonObject treeReq = new JsonObject();
+        treeReq.addProperty("base_tree", baseTree);
+        treeReq.add("tree", tree);
+        final String newTree = this.post("/repos/" + this.repo + "/git/trees", treeReq)
+            .get("sha").getAsString();
+
+        final JsonObject commitReq = new JsonObject();
+        commitReq.addProperty("message", "squaremap: update " + files.size() + " tiles");
+        commitReq.addProperty("tree", newTree);
+        final JsonArray parents = new JsonArray();
+        parents.add(commitSha);
+        commitReq.add("parents", parents);
+        final String newCommit = this.post("/repos/" + this.repo + "/git/commits", commitReq)
+            .get("sha").getAsString();
+
+        final JsonObject patch = new JsonObject();
+        patch.addProperty("sha", newCommit);
+        this.patch("/repos/" + this.repo + "/git/refs/heads/" + this.branch, patch);
+
+        Logging.logger().info("GitHub 瓦片提交完成：{} 张", files.size());
+        if (this.deleteAfterUpload) {
+            for (final Path file : files) {
+                Files.deleteIfExists(file);
+            }
+        }
+    }
+
+    private String createBlob(final Path file) throws IOException, InterruptedException {
+        final JsonObject body = new JsonObject();
+        body.addProperty("content", Base64.getEncoder().encodeToString(Files.readAllBytes(file)));
+        body.addProperty("encoding", "base64");
+        return this.post("/repos/" + this.repo + "/git/blobs", body).get("sha").getAsString();
+    }
+
+    private String remotePath(final Path file) {
+        final String name = file.getFileName().toString();
+        return this.basePath.isBlank() ? name : this.basePath + "/" + name;
+    }
+
+    private JsonObject get(final String path) throws IOException, InterruptedException {
+        return this.send(HttpRequest.newBuilder(this.uri(path)).GET());
+    }
+
+    private JsonObject post(final String path, final JsonObject body) throws IOException, InterruptedException {
+        return this.send(HttpRequest.newBuilder(this.uri(path))
+            .header("Content-Type", "application/json")
+            .POST(HttpRequest.BodyPublishers.ofString(body.toString())));
+    }
+
+    private JsonObject patch(final String path, final JsonObject body) throws IOException, InterruptedException {
+        return this.send(HttpRequest.newBuilder(this.uri(path))
+            .header("Content-Type", "application/json")
+            .method("PATCH", HttpRequest.BodyPublishers.ofString(body.toString())));
+    }
+
+    private JsonObject send(final HttpRequest.Builder builder) throws IOException, InterruptedException {
+        final HttpRequest request = builder
+            .header("Authorization", "Bearer " + this.token)
+            .header("Accept", "application/vnd.github+json")
+            .header("User-Agent", "squaremap-github-publisher")
+            .build();
+        final HttpResponse<String> response = this.http.send(request, HttpResponse.BodyHandlers.ofString());
+        if (response.statusCode() < 200 || response.statusCode() >= 300) {
+            throw new IOException("GitHub API " + response.statusCode() + ": " + response.body());
+        }
+        return JsonParser.parseString(response.body()).getAsJsonObject();
+    }
+
+    private URI uri(final String path) {
+        return URI.create("https://api.github.com" + path);
+    }
+}
