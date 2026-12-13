@@ -156,6 +156,27 @@ public final class Config extends AbstractConfig {
         PROGRESS_LOGGING_INTERVAL = config.getInt("settings.render-progress-logging.interval-seconds", 1);
     }
 
+
+    public static boolean GITHUB_PUBLISHER_ENABLED = false;
+    public static String GITHUB_PUBLISHER_TOKEN = "";
+    public static String GITHUB_PUBLISHER_REPO = "";
+    public static String GITHUB_PUBLISHER_BRANCH = "main";
+    public static String GITHUB_PUBLISHER_PATH = "tiles";
+    public static int GITHUB_PUBLISHER_BATCH = 50;
+    public static boolean GITHUB_PUBLISHER_INITIAL_SYNC = true;
+    public static boolean GITHUB_PUBLISHER_DELETE = true;
+
+    private static void githubPublisherSettings() {
+        GITHUB_PUBLISHER_ENABLED = config.getBoolean("settings.github-publisher.enabled", GITHUB_PUBLISHER_ENABLED);
+        GITHUB_PUBLISHER_TOKEN = config.getString("settings.github-publisher.token", GITHUB_PUBLISHER_TOKEN);
+        GITHUB_PUBLISHER_REPO = config.getString("settings.github-publisher.repo", GITHUB_PUBLISHER_REPO);
+        GITHUB_PUBLISHER_BRANCH = config.getString("settings.github-publisher.branch", GITHUB_PUBLISHER_BRANCH);
+        GITHUB_PUBLISHER_PATH = config.getString("settings.github-publisher.path", GITHUB_PUBLISHER_PATH);
+        GITHUB_PUBLISHER_BATCH = config.getInt("settings.github-publisher.batch-size", GITHUB_PUBLISHER_BATCH);
+        GITHUB_PUBLISHER_INITIAL_SYNC = config.getBoolean("settings.github-publisher.initial-sync", GITHUB_PUBLISHER_INITIAL_SYNC);
+        GITHUB_PUBLISHER_DELETE = config.getBoolean("settings.github-publisher.delete-after-upload", GITHUB_PUBLISHER_DELETE);
+    }
+
     public static Config config() {
         return config;
     }
