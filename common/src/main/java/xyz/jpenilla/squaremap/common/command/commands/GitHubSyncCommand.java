@@ -24,7 +24,7 @@ public final class GitHubSyncCommand extends SquaremapCommand {
     public void register() {
         this.commands.registerSubcommand(builder ->
             builder.literal("githubsync")
-                .commandDescription(richDescription("重新扫描并上传本地瓦片"))
+                .commandDescription(richDescription(Component.text("重新扫描并上传本地瓦片")))
                 .permission("squaremap.command.githubsync")
                 .handler(this::execute));
     }
