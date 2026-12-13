@@ -31,7 +31,8 @@ public final class GitHubSyncCommand extends SquaremapCommand {
 
     private void execute(final CommandContext<Commander> context) {
         final Commander sender = context.sender();
-        final String result = GitHubTilePublisher.manualSync();
-        sender.sendMessage(result);
+        for (final String line : GitHubTilePublisher.manualSync().split("\n")) {
+            sender.sendMessage(Component.text(line));
+        }
     }
 }
