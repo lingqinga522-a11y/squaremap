@@ -7,6 +7,7 @@ import org.incendo.cloud.context.CommandContext;
 import xyz.jpenilla.squaremap.common.command.Commander;
 import xyz.jpenilla.squaremap.common.command.Commands;
 import xyz.jpenilla.squaremap.common.command.SquaremapCommand;
+import net.kyori.adventure.text.Component;
 import xyz.jpenilla.squaremap.common.render.output.GitHubTilePublisher;
 
 import static org.incendo.cloud.minecraft.extras.RichDescription.richDescription;
@@ -30,6 +31,8 @@ public final class GitHubStatusCommand extends SquaremapCommand {
 
     private void execute(final CommandContext<Commander> context) {
         final Commander sender = context.sender();
-        sender.sendMessage(GitHubTilePublisher.describeStatus());
+        for (final String line : GitHubTilePublisher.describeStatus().split("\\n")) {
+            sender.sendMessage(Component.text(line));
+        }
     }
 }
