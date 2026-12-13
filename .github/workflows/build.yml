@@ -5,6 +5,7 @@ on:
     branches: "**"
     tags-ignore: [ "**" ]
   pull_request:
+  workflow_dispatch:
   release:
     types: [ released ]
 jobs:
@@ -55,7 +56,7 @@ jobs:
           PUBLISH_API="$(awk -F= '/^publishApi=/ { print $2; }' gradle.properties)"
           echo "PUBLISH_API=${PUBLISH_API:-true}" >> "$GITHUB_ENV"
       - name: "publish snapshot to sonatype snapshots"
-        if: "${{ env.STATUS != 'release' && github.event_name == 'push' && github.ref == 'refs/heads/master' }}"
+        if: false
         run: ./gradlew publishAllPublicationsToSonatypeSnapshots
         env:
           ORG_GRADLE_PROJECT_sonatypeUsername: "${{ secrets.SONATYPE_USERNAME }}"
@@ -90,4 +91,4 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
             name: artifacts
-            path: "build/libs/*.jar"
+            path: "**/build/libs/*.jar"
