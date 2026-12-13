@@ -148,6 +148,7 @@ public final class RegionImageSaveQueue {
         final Path tilesDirectory,
         final Consumer<TileCoordinate> written
     ) {
+        GitHubTilePublisher.initialize(tilesDirectory);
         return new RegionImageSaveQueue(
             tilesDirectory,
             config.workers,
