@@ -24,7 +24,7 @@ public final class GitHubStatusCommand extends SquaremapCommand {
     public void register() {
         this.commands.registerSubcommand(builder ->
             builder.literal("githubstatus")
-                .commandDescription(richDescription("GitHub 瓦片发布状态"))
+                .commandDescription(richDescription(Component.text("GitHub 瓦片发布状态")))
                 .permission("squaremap.command.githubstatus")
                 .handler(this::execute));
     }
